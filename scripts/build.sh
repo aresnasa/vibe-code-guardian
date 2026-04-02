@@ -102,16 +102,23 @@ bump_version() {
 }
 
 # Query the VS Code Marketplace for the currently published version.
+# Uses the public REST API directly (no npx / no network hang risk).
 # Returns empty string if unavailable (offline / not yet published).
 get_marketplace_version() {
-    command_exists npx || { echo ""; return; }
-    npx @vscode/vsce show "${VSCODE_PUBLISHER}.${ZED_EXTENSION_ID}" \
-        --json --no-dependencies 2>/dev/null \
-        | python3 -c \
-            "import sys,json
+    command_exists curl   || { echo ""; return; }
+    command_exists python3 || { echo ""; return; }
+    curl -s --max-time 15 \
+        "https://marketplace.visualstudio.com/_apis/public/gallery/extensionquery" \
+        -H "Content-Type: application/json" \
+        -H "Accept: application/json;api-version=6.1-preview.1" \
+        -d "{\"filters\":[{\"criteria\":[{\"filterType\":7,\"value\":\"${VSCODE_PUBLISHER}.${ZED_EXTENSION_ID}\"}]}],\"flags\":914}" \
+        2>/dev/null \
+        | python3 -c "
+import sys, json
 try:
-    d=json.load(sys.stdin)
-    print(d.get('versions',[{}])[0].get('version',''))
+    d = json.load(sys.stdin)
+    exts = d.get('results',[{}])[0].get('extensions',[])
+    print(exts[0].get('versions',[{}])[0].get('version','') if exts else '')
 except Exception:
     print('')" 2>/dev/null \
         || echo ""
@@ -352,7 +359,9 @@ publish_vscode() {
     else
         local rc=$?
         # "already exists" is not a real failure when re-publishing the same version
-        if npx @vscode/vsce show "${VSCODE_PUBLISHER}.${ZED_EXTENSION_ID}" --json --no-dependencies 2>/dev/null | grep -q "\"version\":\"${version}\""; then
+        local published_ver
+        published_ver=$(get_marketplace_version)
+        if [ "$published_ver" = "${version}" ]; then
             log_warning "v${version} already exists on Marketplace — skipping"
         else
             log_error "vsce publish exited with code ${rc}"

@@ -302,7 +302,7 @@ export class ProjectVerifier {
         message += `Overall Status: ${allPassed ? '✅ ALL TESTS PASSED' : '❌ SOME TESTS FAILED'}\n\n`;
 
         for (const { category, result } of displayResults) {
-            if (!result) continue;
+            if (!result) { continue; }
             message += `\n📋 ${category}\n`;
             message += `Status: ${result.success ? '✅ PASS' : '❌ FAIL'}\n`;
             message += `Message: ${result.message}\n`;

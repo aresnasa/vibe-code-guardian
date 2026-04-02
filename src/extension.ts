@@ -300,17 +300,62 @@ export async function activate(context: vscode.ExtensionContext) {
     }
 
     try {
-        // Apply recommended VS Code settings
-        await applyRecommendedSettings();
-        // Initialize all managers
+        // Phase 1: Initialize core managers (synchronous, should not fail)
         gitManager = new GitManager();
         checkpointManager = new CheckpointManager(context, gitManager);
-        await syncSettingsFromConfiguration();
         aiDetector = new AIDetector();
         rollbackManager = new RollbackManager(gitManager, checkpointManager);
         treeProvider = new TimelineTreeProvider(checkpointManager);
 
-        // Check Git installation first
+        // Phase 2: Initialize views and providers (synchronous, should not fail)
+        const treeView = vscode.window.createTreeView('vibeCodeGuardian.checkpointExplorer', {
+            treeDataProvider: treeProvider,
+            showCollapseAll: true
+        });
+        context.subscriptions.push(treeView);
+
+        gitGraphTreeProvider = new GitGraphTreeProvider(gitManager);
+        const gitGraphTreeView = vscode.window.createTreeView('vibeCodeGuardian.gitGraph', {
+            treeDataProvider: gitGraphTreeProvider,
+            showCollapseAll: true
+        });
+        context.subscriptions.push(gitGraphTreeView);
+
+        gitGraphWebview = new GitGraphWebviewManager(context, gitManager);
+        context.subscriptions.push({ dispose: () => gitGraphWebview.dispose() });
+
+        blameDecorator = new BlameDecorator(gitManager);
+        context.subscriptions.push(blameDecorator);
+
+        const diffProvider = new DiffContentProvider();
+        context.subscriptions.push(
+            vscode.workspace.registerTextDocumentContentProvider('vibe-guardian-diff', diffProvider)
+        );
+
+        stateMonitor = new StateMonitor(gitManager);
+
+        // Phase 3: Register ALL commands early — must succeed regardless of git state
+        registerCommands(context);
+        setupEventListeners(context);
+        createGuardianStatusBars(context);
+
+    } catch (error) {
+        // Critical failure: core initialization failed
+        console.error('Failed to initialize Vibe Code Guardian core:', error);
+        vscode.window.showErrorMessage(`Vibe Code Guardian initialization failed: ${error}`);
+        return;
+    }
+
+    // Phase 4: Async operations (may fail gracefully without blocking commands)
+    try {
+        await applyRecommendedSettings();
+        await syncSettingsFromConfiguration();
+        applyRuntimeSettings(context);
+        stateMonitor.start();
+        context.subscriptions.push({ dispose: () => stateMonitor.dispose() });
+        startAutoSaveTimer(context);
+
+        // Check Git installation
         if (!gitManager.isGitInstalled()) {
             const choice = await vscode.window.showWarningMessage(
                 'Vibe Code Guardian: Git is not installed. Most features require Git.',
@@ -342,53 +387,6 @@ export async function activate(context: vscode.ExtensionContext) {
             console.log(`✅ Git repository ready: ${projectInfo.name}${frameworkInfo}`);
         }
 
-        // Register Tree View for sidebar
-        const treeView = vscode.window.createTreeView('vibeCodeGuardian.checkpointExplorer', {
-            treeDataProvider: treeProvider,
-            showCollapseAll: true
-        });
-        context.subscriptions.push(treeView);
-
-        // Register Git Graph Tree View
-        gitGraphTreeProvider = new GitGraphTreeProvider(gitManager);
-        const gitGraphTreeView = vscode.window.createTreeView('vibeCodeGuardian.gitGraph', {
-            treeDataProvider: gitGraphTreeProvider,
-            showCollapseAll: true
-        });
-        context.subscriptions.push(gitGraphTreeView);
-
-        // Create Git Graph WebView Manager
-        gitGraphWebview = new GitGraphWebviewManager(context, gitManager);
-        context.subscriptions.push({ dispose: () => gitGraphWebview.dispose() });
-
-        // Initialize inline blame decorator (GitLens-style current-line annotations)
-        blameDecorator = new BlameDecorator(gitManager);
-        context.subscriptions.push(blameDecorator);
-
-        // Register DiffContentProvider for diff view
-        const diffProvider = new DiffContentProvider();
-        context.subscriptions.push(
-            vscode.workspace.registerTextDocumentContentProvider('vibe-guardian-diff', diffProvider)
-        );
-
-        // Initialize and start State Monitor
-        stateMonitor = new StateMonitor(gitManager);
-        applyRuntimeSettings(context);
-        stateMonitor.start();
-        context.subscriptions.push({ dispose: () => stateMonitor.dispose() });
-
-        // Register all commands
-        registerCommands(context);
-
-        // Setup event listeners
-        setupEventListeners(context);
-
-        // Start auto-save timer
-        startAutoSaveTimer(context);
-
-        // Create status bar items
-        createGuardianStatusBars(context);
-
         // Show welcome and auto-start session
         vscode.window.showInformationMessage('🎮 Vibe Code Guardian activated!');
         await checkpointManager.startSession('Coding Session');
@@ -396,8 +394,9 @@ export async function activate(context: vscode.ExtensionContext) {
         console.log('✅ Vibe Code Guardian fully activated');
 
     } catch (error) {
-        console.error('Failed to activate Vibe Code Guardian:', error);
-        vscode.window.showErrorMessage(`Activation failed: ${error}`);
+        // Non-critical: commands are already registered, git features may be degraded
+        console.error('Vibe Code Guardian: async initialization warning:', error);
+        vscode.window.showWarningMessage(`Vibe Code Guardian: some features may be limited — ${error}`);
     }
 }
 
