@@ -1297,6 +1297,36 @@ function registerCommands(context: vscode.ExtensionContext) {
         })
     );
 
+    // Push All Remotes
+    context.subscriptions.push(
+        vscode.commands.registerCommand('vibeCodeGuardian.pushAll', async () => {
+            const isGitRepo = await gitManager.isGitRepository();
+            if (!isGitRepo) {
+                vscode.window.showErrorMessage('Not a Git repository. Initialize Git before using Push All.');
+                return;
+            }
+
+            await vscode.window.withProgress({
+                location: vscode.ProgressLocation.Notification,
+                title: 'Vibe Guardian: commit and push all remotes...',
+                cancellable: false
+            }, async () => {
+                const result = await gitManager.commitAndPushAllRemotes();
+                if (result.success) {
+                    const commitInfo = result.commitHash ? ` Commit ${result.commitHash.substring(0, 7)}.` : '';
+                    vscode.window.showInformationMessage(`✅ ${result.message}.${commitInfo}`);
+                    return;
+                }
+
+                const failed = result.failed.map(item => `${item.remote}: ${item.message}`).join('\n');
+                vscode.window.showErrorMessage(
+                    failed ? `${result.message}\n${failed}` : result.message,
+                    { modal: Boolean(failed) }
+                );
+            });
+        })
+    );
+
     // Toggle Tracking Mode
     context.subscriptions.push(
         vscode.commands.registerCommand('vibeCodeGuardian.toggleTrackingMode', async () => {
@@ -2063,6 +2093,11 @@ function showGuardianPanel() {
             action: 'togglePush'
         },
         {
+            label: '$(repo-push) 一键提交并推送所有远端',
+            description: '自动生成提交说明，push 到 origin 和其他 remotes',
+            action: 'pushAll'
+        },
+        {
             label: '$(globe) 提交语言',
             description: langLabel,
             detail: '切换提交信息语言（Auto→EN→中文）',
@@ -2109,6 +2144,9 @@ function showGuardianPanel() {
                 break;
             case 'togglePush':
                 vscode.commands.executeCommand('vibeCodeGuardian.togglePushStrategy');
+                break;
+            case 'pushAll':
+                vscode.commands.executeCommand('vibeCodeGuardian.pushAll');
                 break;
             case 'toggleLanguage':
                 vscode.commands.executeCommand('vibeCodeGuardian.toggleCommitLanguage');

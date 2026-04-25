@@ -22,6 +22,17 @@ export interface ProjectInfo {
     packageManager?: string;
 }
 
+export interface PushAllResult {
+    success: boolean;
+    message: string;
+    branch?: string;
+    commitHash?: string;
+    commitMessage?: string;
+    remotes: string[];
+    pushed: Array<{ remote: string; message: string }>;
+    failed: Array<{ remote: string; message: string }>;
+}
+
 export class GitManager {
     private git: SimpleGit | null = null;
     private workspaceRoot: string | undefined;
@@ -743,7 +754,8 @@ public/bundles/
         }
         try {
             const branch = await this.git.revparse(['--abbrev-ref', 'HEAD']);
-            return branch.trim();
+            const trimmed = branch.trim();
+            return trimmed === 'HEAD' ? undefined : trimmed;
         } catch {
             return undefined;
         }
@@ -897,6 +909,128 @@ public/bundles/
             const errorMessage = error instanceof Error ? error.message : String(error);
             console.error('Git push failed:', errorMessage);
             return { success: false, message: `Push failed: ${errorMessage}` };
+        }
+    }
+
+    public async commitAndPushAllRemotes(): Promise<PushAllResult> {
+        if (!this.git) {
+            return this.createPushAllResult(false, 'Git not initialized');
+        }
+
+        const branch = await this.getCurrentBranch();
+        if (!branch) {
+            return this.createPushAllResult(false, 'Cannot push-all from detached HEAD. Checkout a branch first.');
+        }
+
+        const remotes = await this.getRemoteList();
+        const pushRemotes = remotes.filter(remote => remote.pushUrl || remote.fetchUrl).map(remote => remote.name);
+        if (pushRemotes.length === 0) {
+            return this.createPushAllResult(false, 'No Git remotes configured', branch);
+        }
+
+        let commitHash: string | undefined;
+        let commitMessage: string | undefined;
+
+        if (await this.hasUncommittedChanges()) {
+            commitMessage = await this.generateChangeDescription();
+            commitHash = await this.createCommit(['.'], commitMessage);
+            if (!commitHash) {
+                return this.createPushAllResult(false, 'Could not create commit from current changes', branch, undefined, commitMessage, pushRemotes);
+            }
+        }
+
+        const pushed: PushAllResult['pushed'] = [];
+        const failed: PushAllResult['failed'] = [];
+        for (const remote of pushRemotes) {
+            const result = await this.pushToRemote(remote, branch);
+            if (result.success) {
+                pushed.push({ remote, message: result.message });
+            } else {
+                failed.push({ remote, message: result.message });
+            }
+        }
+
+        const success = pushed.length > 0 && failed.length === 0;
+        const message = success
+            ? `Committed and pushed ${branch} to ${pushed.length} remote(s)`
+            : `Pushed to ${pushed.length}/${pushRemotes.length} remote(s); ${failed.length} failed`;
+
+        return {
+            success,
+            message,
+            branch,
+            commitHash,
+            commitMessage,
+            remotes: pushRemotes,
+            pushed,
+            failed
+        };
+    }
+
+    public async generateChangeDescription(): Promise<string> {
+        if (!this.git) {
+            return 'chore: update project files';
+        }
+
+        try {
+            const status = await this.git.status();
+            const changedFiles = [
+                ...status.staged,
+                ...status.modified,
+                ...status.created,
+                ...status.deleted,
+                ...status.renamed.map(file => file.to),
+                ...status.not_added,
+            ];
+            const uniqueFiles = Array.from(new Set(changedFiles)).filter(Boolean);
+            if (uniqueFiles.length === 0) {
+                return 'chore: sync current branch';
+            }
+
+            const dominantArea = this.describeDominantArea(uniqueFiles);
+            const verb = status.created.length > 0 && status.modified.length === 0 ? 'add' : 'update';
+            const sample = uniqueFiles.slice(0, 3).map(file => path.basename(file)).join(', ');
+            const suffix = uniqueFiles.length > 3 ? ` and ${uniqueFiles.length - 3} more` : '';
+            return `chore: ${verb} ${dominantArea} (${sample}${suffix})`;
+        } catch {
+            return 'chore: update project files';
+        }
+    }
+
+    private createPushAllResult(
+        success: boolean,
+        message: string,
+        branch?: string,
+        commitHash?: string,
+        commitMessage?: string,
+        remotes: string[] = []
+    ): PushAllResult {
+        return { success, message, branch, commitHash, commitMessage, remotes, pushed: [], failed: [] };
+    }
+
+    private describeDominantArea(files: string[]): string {
+        const topLevelCounts = new Map<string, number>();
+        for (const file of files) {
+            const normalized = file.split(path.sep).join('/');
+            const topLevel = normalized.includes('/') ? normalized.split('/')[0] : path.extname(normalized) || 'project';
+            topLevelCounts.set(topLevel, (topLevelCounts.get(topLevel) ?? 0) + 1);
+        }
+
+        const [area] = [...topLevelCounts.entries()].sort((a, b) => b[1] - a[1])[0] ?? ['project'];
+        switch (area) {
+            case 'src':
+                return 'source code';
+            case 'scripts':
+                return 'automation scripts';
+            case 'docs':
+                return 'documentation';
+            case 'test':
+            case 'tests':
+                return 'tests';
+            case '.github':
+                return 'GitHub workflow config';
+            default:
+                return area === 'project' ? 'project files' : `${area} files`;
         }
     }
 

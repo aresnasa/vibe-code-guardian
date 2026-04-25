@@ -2,7 +2,7 @@
   "name": "vibe-code-guardian",
   "displayName": "Vibe Code Guardian",
   "description": "Game-like checkpoint system for AI-assisted coding - save, load, and rollback your vibe coding sessions",
-  "version": "0.40.0",
+  "version": "0.41.0",
   "publisher": "vibe-coder",
   "license": "MIT",
   "icon": "images/icon.png",
@@ -35,7 +35,8 @@
     "version control"
   ],
   "activationEvents": [
-    "onStartupFinished"
+    "onStartupFinished",
+    "onCommand:vibeCodeGuardian.pushAll"
   ],
   "main": "./dist/extension.js",
   "contributes": {
@@ -240,6 +241,12 @@
         "category": "Vibe Guardian"
       },
       {
+        "command": "vibeCodeGuardian.pushAll",
+        "title": "Push All Remotes",
+        "icon": "$(repo-push)",
+        "category": "Vibe Guardian"
+      },
+      {
         "command": "vibeCodeGuardian.toggleTrackingMode",
         "title": "Toggle Tracking Mode (Full/Local Backup)",
         "icon": "$(archive)",
@@ -371,6 +378,11 @@
           "group": "navigation@4"
         },
         {
+          "command": "vibeCodeGuardian.pushAll",
+          "when": "view == vibeCodeGuardian.checkpointExplorer",
+          "group": "navigation@5"
+        },
+        {
           "command": "vibeCodeGuardian.showGitGraph",
           "when": "view == vibeCodeGuardian.gitGraph",
           "group": "navigation@1"
@@ -384,6 +396,11 @@
           "command": "vibeCodeGuardian.refreshGitGraph",
           "when": "view == vibeCodeGuardian.gitGraph",
           "group": "navigation@3"
+        },
+        {
+          "command": "vibeCodeGuardian.pushAll",
+          "when": "view == vibeCodeGuardian.gitGraph",
+          "group": "navigation@4"
         }
       ],
       "view/item/context": [

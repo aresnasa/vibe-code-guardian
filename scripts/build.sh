@@ -81,6 +81,24 @@ log_banner()  {
 # ── Utility ───────────────────────────────────────────────────────────────────
 command_exists() { command -v "$1" &>/dev/null; }
 
+ensure_node_dependencies() {
+    local install_cmd=(npm install --no-package-lock)
+    if [ -f "package-lock.json" ]; then
+        install_cmd=(npm ci)
+    fi
+
+    if [ ! -d "node_modules" ]; then
+        log_step "Installing dependencies"
+        "${install_cmd[@]}"
+        return
+    fi
+
+    if [ "package.json" -nt "node_modules" ] || { [ -f "pnpm-lock.yaml" ] && [ "pnpm-lock.yaml" -nt "node_modules" ]; }; then
+        log_step "Refreshing dependencies"
+        "${install_cmd[@]}"
+    fi
+}
+
 get_version() {
     grep '"version"' package.json | head -1 | sed 's/.*"version": "\([^"]*\)".*/\1/'
 }
@@ -181,10 +199,7 @@ do_build() {
     log_step "Checking environment"
     log_success "Node $(node --version)  •  npm $(npm --version)"
 
-    if [ ! -d "node_modules" ]; then
-        log_step "Installing dependencies"
-        npm install
-    fi
+    ensure_node_dependencies
 
     log_step "Type checking"
     npm run check-types
@@ -617,6 +632,8 @@ do_test() {
 
     local passed=0
     local failed=0
+
+    ensure_node_dependencies
 
     # ── 1. Unit tests (VS Code extension API + CheckpointManager) ────────
     log_step "Unit tests (npm test)"

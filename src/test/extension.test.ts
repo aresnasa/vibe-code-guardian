@@ -581,6 +581,7 @@ suite('GitManager — multi-user / multi-branch operations', () => {
 	function makeGitManager(fakeGit: object): GitManager {
 		const mgr = new GitManager();
 		(mgr as any).git = fakeGit;
+		(mgr as any).workspaceRoot = process.cwd();
 		return mgr;
 	}
 
@@ -660,6 +661,79 @@ suite('GitManager — multi-user / multi-branch operations', () => {
 		assert.deepStrictEqual(removedFiles, ['src/new-name.ts']);
 		assert.deepStrictEqual(checkedOutFiles, [['base456', '--', 'src/old-name.ts']]);
 		assert.deepStrictEqual(result.restoredFiles, ['src/new-name.ts', 'src/old-name.ts']);
+	});
+
+	test('generateChangeDescription summarizes changed files automatically', async () => {
+		const fakeGit = {
+			status: async () => ({
+				staged: [],
+				modified: ['src/gitManager.ts', 'src/extension.ts'],
+				created: ['src/newFeature.ts'],
+				deleted: [],
+				renamed: [],
+				not_added: []
+			})
+		};
+		const result = await makeGitManager(fakeGit).generateChangeDescription();
+
+		assert.ok(result.startsWith('chore: update source code'), 'message should describe the dominant source-code area');
+		assert.ok(result.includes('gitManager.ts'), 'message should include representative changed files');
+	});
+
+	test('commitAndPushAllRemotes commits changes and pushes each remote', async () => {
+		const pushed: Array<{ remote: string; branch: string; options: string[] }> = [];
+		let committedMessage = '';
+		let staged = false;
+		const fakeGit = {
+			revparse: async (args: string[]) => {
+				if (args.includes('--abbrev-ref')) { return 'main\n'; }
+				return '.git\n';
+			},
+			getRemotes: async () => [
+				{ name: 'origin', refs: { fetch: 'git@example.com:one.git', push: 'git@example.com:one.git' } },
+				{ name: 'backup', refs: { fetch: 'git@example.com:two.git', push: 'git@example.com:two.git' } }
+			],
+			status: async () => ({
+				staged: staged ? ['src/gitManager.ts'] : [],
+				modified: staged ? [] : ['src/gitManager.ts'],
+				created: [],
+				deleted: [],
+				renamed: [],
+				not_added: []
+			}),
+			add: async (args: string[]) => {
+				assert.deepStrictEqual(args, ['.']);
+				staged = true;
+			},
+			commit: async (message: string) => {
+				committedMessage = message;
+				return { commit: 'abc1234567890' };
+			},
+			push: async (remote: string, branch: string, options: string[]) => {
+				pushed.push({ remote, branch, options });
+			}
+		};
+		const result = await makeGitManager(fakeGit).commitAndPushAllRemotes();
+
+		assert.strictEqual(result.success, true);
+		assert.strictEqual(result.branch, 'main');
+		assert.strictEqual(result.commitHash, 'abc1234567890');
+		assert.strictEqual(result.pushed.length, 2);
+		assert.deepStrictEqual(pushed.map(p => p.remote), ['origin', 'backup']);
+		assert.ok(committedMessage.includes('gitManager.ts'), 'commit message should be generated from changed files');
+	});
+
+	test('commitAndPushAllRemotes rejects detached HEAD', async () => {
+		const fakeGit = {
+			revparse: async () => 'HEAD\n',
+			getRemotes: async () => {
+				throw new Error('should not read remotes when detached');
+			}
+		};
+		const result = await makeGitManager(fakeGit).commitAndPushAllRemotes();
+
+		assert.strictEqual(result.success, false);
+		assert.ok(result.message.includes('detached HEAD'));
 	});
 
 	// ── getContributors ───────────────────────────────────────────
