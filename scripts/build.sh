@@ -284,7 +284,7 @@ publish_vscode() {
         return 0
     fi
 
-    if npx @vscode/vsce publish --no-dependencies; then
+    if npx @vscode/vsce publish -p $VSCE_PAT --no-dependencies; then
         log_success "Published v${version} to VS Code Marketplace"
         log_info "URL: https://marketplace.visualstudio.com/items?itemName=${VSCODE_PUBLISHER}.${ZED_EXTENSION_ID}"
     else

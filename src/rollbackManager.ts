@@ -382,52 +382,44 @@ export class RollbackManager {
             }
         }
 
-        // Use Git rollback if we have a commit hash
+        // Restore the working tree from Git without moving HEAD or rewriting history.
         if (checkpoint.gitCommitHash && await this.gitManager.isGitRepository()) {
-            console.log(`Attempting Git time travel to commit: ${checkpoint.gitCommitHash}`);
+            console.log(`Restoring working tree to checkpoint commit: ${checkpoint.gitCommitHash}`);
             
             try {
-                // Check current HEAD state first
-                const headInfo = await this.gitManager.getHeadInfo();
-                
-                // If there are uncommitted changes, auto-save first
                 if (await this.gitManager.hasUncommittedChanges()) {
                     if (this.checkpointManager.getSettings().trackingMode === 'full') {
                         try {
-                        // Create a backup commit
                             await this.gitManager.createCommit(
                                 ['.'],
-                                '[Vibe Guardian] 🔄 Auto-save before time travel'
+                                '[Vibe Guardian] 🔄 Auto-save before rollback'
                             );
                         } catch {
-                            // If commit fails, stash instead
-                            await this.gitManager.stash('Vibe Guardian: auto-stash before time travel');
+                            await this.gitManager.stash('Vibe Guardian: auto-stash before rollback');
                         }
+                    } else {
+                        await this.gitManager.stash('Vibe Guardian: auto-stash before rollback');
                     }
                 }
 
-                // Use checkout for time travel (preserves all history)
-                const success = await this.gitManager.checkoutCommit(checkpoint.gitCommitHash);
+                const result = await this.gitManager.restoreToCommit(checkpoint.gitCommitHash);
                 
-                if (success) {
-                    // Refresh all open files in VS Code
+                if (result.success) {
                     await this.refreshAllOpenFiles();
-                    
-                    const isDetached = !(await this.gitManager.getCurrentBranch());
-                    
+
                     return {
                         success: true,
-                        message: `✅ Time traveled to: ${checkpoint.name}${isDetached ? ' (detached HEAD - use "Return to Latest" to go back)' : ''}`,
-                        filesRestored: ['All files (checkout)'],
+                        message: `✅ Restored working tree to checkpoint: ${checkpoint.name}`,
+                        filesRestored: result.restoredFiles,
                         filesNotRestored: [],
-                        errors: []
+                        errors: result.errors
                     };
                 } else {
-                    errors.push('Git checkout returned false');
+                    errors.push(...result.errors);
                 }
             } catch (error) {
-                console.error('Git time travel error:', error);
-                errors.push(`Git time travel failed: ${error}`);
+                console.error('Git rollback restore error:', error);
+                errors.push(`Git rollback restore failed: ${error}`);
             }
         }
 

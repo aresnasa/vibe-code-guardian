@@ -584,6 +584,84 @@ suite('GitManager — multi-user / multi-branch operations', () => {
 		return mgr;
 	}
 
+	test('restoreToCommit restores changed files without checking out commit', async () => {
+		const calls: Array<{ method: string; args: string[] }> = [];
+		const fakeGit = {
+			raw: async (args: string[]) => {
+				calls.push({ method: 'raw', args });
+				assert.deepStrictEqual(args, ['diff', '--name-status', 'abc123', 'HEAD']);
+				return 'M\tsrc/file.ts\nD\tsrc/deleted.ts\n';
+			},
+			checkout: async (args: string[]) => {
+				calls.push({ method: 'checkout', args });
+			}
+		};
+		const mgr = makeGitManager(fakeGit);
+
+		const result = await mgr.restoreToCommit('abc123');
+
+		assert.strictEqual(result.success, true);
+		assert.deepStrictEqual(result.restoredFiles, ['src/file.ts', 'src/deleted.ts']);
+		assert.deepStrictEqual(
+			calls.filter(call => call.method === 'checkout').map(call => call.args),
+			[
+				['abc123', '--', 'src/file.ts'],
+				['abc123', '--', 'src/deleted.ts']
+			],
+			'restore must checkout paths from the target commit, not checkout the commit itself'
+		);
+	});
+
+	test('restoreToCommit removes files added after target commit', async () => {
+		const removedFiles: string[] = [];
+		const checkedOutFiles: string[][] = [];
+		const fakeGit = {
+			raw: async (args: string[]) => {
+				assert.deepStrictEqual(args, ['diff', '--name-status', 'base123', 'HEAD']);
+				return 'A\tsrc/new-file.ts\n';
+			},
+			rm: async (args: string[]) => {
+				removedFiles.push(args[args.length - 1]);
+			},
+			checkout: async (args: string[]) => {
+				checkedOutFiles.push(args);
+			}
+		};
+		const mgr = makeGitManager(fakeGit);
+
+		const result = await mgr.restoreToCommit('base123');
+
+		assert.strictEqual(result.success, true);
+		assert.deepStrictEqual(removedFiles, ['src/new-file.ts']);
+		assert.deepStrictEqual(checkedOutFiles, [], 'new files should be removed, not checked out from a commit where they do not exist');
+		assert.deepStrictEqual(result.restoredFiles, ['src/new-file.ts']);
+	});
+
+	test('restoreToCommit restores renamed files to target commit names', async () => {
+		const removedFiles: string[] = [];
+		const checkedOutFiles: string[][] = [];
+		const fakeGit = {
+			raw: async (args: string[]) => {
+				assert.deepStrictEqual(args, ['diff', '--name-status', 'base456', 'HEAD']);
+				return 'R100\tsrc/old-name.ts\tsrc/new-name.ts\n';
+			},
+			rm: async (args: string[]) => {
+				removedFiles.push(args[args.length - 1]);
+			},
+			checkout: async (args: string[]) => {
+				checkedOutFiles.push(args);
+			}
+		};
+		const mgr = makeGitManager(fakeGit);
+
+		const result = await mgr.restoreToCommit('base456');
+
+		assert.strictEqual(result.success, true);
+		assert.deepStrictEqual(removedFiles, ['src/new-name.ts']);
+		assert.deepStrictEqual(checkedOutFiles, [['base456', '--', 'src/old-name.ts']]);
+		assert.deepStrictEqual(result.restoredFiles, ['src/new-name.ts', 'src/old-name.ts']);
+	});
+
 	// ── getContributors ───────────────────────────────────────────
 	test('getContributors: returns empty array when git is not initialized', async () => {
 		const mgr = new GitManager();

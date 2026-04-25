@@ -1113,8 +1113,8 @@ public/bundles/
     }
 
     /**
-     * Restore all files to a specific commit state without changing HEAD
-     * This is the safest rollback method
+     * Restore all tracked files to a specific commit state without changing HEAD.
+     * This leaves history intact and stages the resulting file changes.
      */
     public async restoreToCommit(commitHash: string): Promise<{ success: boolean; restoredFiles: string[]; errors: string[] }> {
         if (!this.git) {
@@ -1125,65 +1125,29 @@ public/bundles/
         const errors: string[] = [];
         
         try {
-            // First, try to get the list of changed files between commit and HEAD
-            let filesToRestore: string[] = [];
-            
-            try {
-                // Get files that differ between the commit and current HEAD
-                const diffSummary = await this.git.diffSummary([commitHash, 'HEAD']);
-                filesToRestore = diffSummary.files.map(f => f.file);
-            } catch (diffError) {
-                console.warn('Failed to get diff summary:', diffError);
+            const nameStatus = await this.git.raw(['diff', '--name-status', commitHash, 'HEAD']);
+            const changes = this.parseNameStatus(nameStatus);
+
+            if (changes.length === 0) {
+                return { success: true, restoredFiles: [], errors: [] };
             }
-            
-            // If no diff found, try getting files changed since that commit
-            if (filesToRestore.length === 0) {
+
+            for (const change of changes) {
                 try {
-                    // Get all files that were modified after this commit
-                    const log = await this.git.log({
-                        from: commitHash,
-                        to: 'HEAD',
-                        '--name-only': null
-                    });
-                    
-                    const files = new Set<string>();
-                    for (const commit of log.all) {
-                        // Parse the diff to get file names
-                        if ((commit as any).diff) {
-                            const diff = (commit as any).diff;
-                            if (diff.files) {
-                                diff.files.forEach((f: any) => files.add(f.file));
-                            }
-                        }
+                    if (change.status === 'A') {
+                        await this.removeTrackedFile(change.path);
+                        restoredFiles.push(change.path);
+                    } else if (change.status.startsWith('R') && change.oldPath) {
+                        await this.removeTrackedFile(change.path);
+                        await this.git.checkout([commitHash, '--', change.oldPath]);
+                        restoredFiles.push(change.path, change.oldPath);
+                    } else {
+                        await this.git.checkout([commitHash, '--', change.path]);
+                        restoredFiles.push(change.path);
                     }
-                    filesToRestore = Array.from(files);
-                } catch (logError) {
-                    console.warn('Failed to get log:', logError);
-                }
-            }
-            
-            // If still no files, use git checkout to restore the entire tree
-            if (filesToRestore.length === 0) {
-                try {
-                    // Restore all tracked files to the commit state
-                    await this.git.checkout([commitHash, '--', '.']);
-                    return {
-                        success: true,
-                        restoredFiles: ['All tracked files'],
-                        errors: []
-                    };
-                } catch (checkoutError) {
-                    errors.push(`Failed to checkout all files: ${checkoutError}`);
-                }
-            } else {
-                // Restore each file individually
-                for (const file of filesToRestore) {
-                    try {
-                        await this.git.checkout([commitHash, '--', file]);
-                        restoredFiles.push(file);
-                    } catch (fileError) {
-                        errors.push(`Failed to restore ${file}: ${fileError}`);
-                    }
+                } catch (fileError) {
+                    const displayPath = change.oldPath ? `${change.oldPath} -> ${change.path}` : change.path;
+                    errors.push(`Failed to restore ${displayPath}: ${fileError}`);
                 }
             }
             
@@ -1198,6 +1162,47 @@ public/bundles/
                 restoredFiles,
                 errors: [`Failed to restore: ${error}`]
             };
+        }
+    }
+
+    private parseNameStatus(raw: string): Array<{ status: string; path: string; oldPath?: string }> {
+        return raw.trim().split('\n')
+            .filter(line => line.trim().length > 0)
+            .map(line => {
+                const parts = line.split('\t');
+                const status = parts[0] || '';
+                if (status.startsWith('R') && parts.length >= 3) {
+                    return { status, oldPath: parts[1], path: parts[2] };
+                }
+                return { status, path: parts[1] || '' };
+            })
+            .filter(change => change.status && change.path);
+    }
+
+    private async removeTrackedFile(filePath: string): Promise<void> {
+        if (!this.git) {
+            return;
+        }
+
+        try {
+            await this.git.rm(['--', filePath]);
+            return;
+        } catch {
+            // Fall back to filesystem removal for paths that Git cannot remove directly.
+        }
+
+        const absolutePath = this.workspaceRoot && !path.isAbsolute(filePath)
+            ? path.join(this.workspaceRoot, filePath)
+            : filePath;
+
+        if (fs.existsSync(absolutePath)) {
+            fs.rmSync(absolutePath, { recursive: true, force: true });
+        }
+
+        try {
+            await this.git.raw(['add', '-A', '--', filePath]);
+        } catch {
+            // Best effort: the working tree removal still represents the rollback.
         }
     }
 
