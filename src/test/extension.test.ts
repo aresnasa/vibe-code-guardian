@@ -1,4 +1,5 @@
 import * as assert from 'assert';
+import * as fs from 'fs';
 import * as os from 'os';
 import * as path from 'path';
 
@@ -1927,5 +1928,64 @@ suite('Package.json Command Registration — complete coverage', () => {
 			assert.ok(manifestSet.has(command),
 				`Status bar slot '${slot}' → command '${command}' must be in package.json`);
 		}
+	});
+});
+
+// ══════════════════════════════════════════════════════════════════
+// Dependency bootstrap coverage
+// ══════════════════════════════════════════════════════════════════
+suite('Dependency Bootstrap — initialization install coverage', () => {
+	const repoRoot = path.resolve(__dirname, '..', '..');
+
+	function readProjectFile(relativePath: string): string {
+		return fs.readFileSync(path.join(repoRoot, relativePath), 'utf8');
+	}
+
+	function parseJsonWithLineComments(text: string): any {
+		return JSON.parse(text.replace(/^\s*\/\/.*$/gm, ''));
+	}
+
+	test('ensure-dependencies script installs missing runtime and local tool dependencies', () => {
+		const script = readProjectFile('scripts/ensure-dependencies.sh');
+
+		assert.ok(script.includes('node_modules'), 'script should detect missing node_modules');
+		assert.ok(script.includes('node_modules/simple-git'), 'script should verify runtime dependency simple-git');
+		for (const bin of ['tsc', 'eslint', 'esbuild', 'npm-run-all', 'vscode-test']) {
+			assert.ok(new RegExp(`for bin in[\\s\\S]*${bin}`).test(script), `script should verify local binary ${bin}`);
+		}
+		assert.ok(script.includes('node_modules/.bin/${bin}'), 'script should verify binaries under node_modules/.bin');
+		assert.ok(script.includes('npm install'), 'script should install dependencies automatically when required');
+	});
+
+	test('build.sh build and test modes run dependency bootstrap before npm commands', () => {
+		const buildScript = readProjectFile('scripts/build.sh');
+
+		assert.ok(buildScript.includes('ensure_node_dependencies()'), 'build.sh should define dependency bootstrap helper');
+		assert.ok(
+			/do_build\(\)[\s\S]*log_step "Ensuring dependencies"[\s\S]*ensure_node_dependencies[\s\S]*npm run check-types/.test(buildScript),
+			'build mode should install/check dependencies before type checking'
+		);
+		assert.ok(
+			/do_test\(\)[\s\S]*log_step "Ensuring dependencies"[\s\S]*ensure_node_dependencies[\s\S]*npm test/.test(buildScript),
+			'test mode should install/check dependencies before npm test'
+		);
+	});
+
+	test('VS Code watch task bootstraps dependencies before extension initialization', () => {
+		const tasksJson = parseJsonWithLineComments(readProjectFile('.vscode/tasks.json'));
+		const tasks: Array<{ label?: string; command?: string; dependsOn?: string[]; dependsOrder?: string }> = tasksJson.tasks;
+
+		const ensureTask = tasks.find(task => task.label === 'ensure-dependencies');
+		assert.ok(ensureTask, 'tasks.json should define ensure-dependencies task');
+		assert.strictEqual(ensureTask?.command, './scripts/ensure-dependencies.sh');
+
+		const watchTask = tasks.find(task => task.label === 'watch');
+		assert.ok(watchTask, 'watch task should exist');
+		assert.strictEqual(watchTask?.dependsOrder, 'sequence', 'watch dependencies should run in sequence');
+		assert.deepStrictEqual(
+			watchTask?.dependsOn?.slice(0, 3),
+			['ensure-dependencies', 'npm: watch:tsc', 'npm: watch:esbuild'],
+			'watch task should run dependency bootstrap before npm watch tasks'
+		);
 	});
 });

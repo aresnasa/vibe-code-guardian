@@ -3,12 +3,24 @@
 {
 	"version": "2.0.0",
 	"tasks": [
+        {
+            "label": "ensure-dependencies",
+            "type": "shell",
+            "command": "./scripts/ensure-dependencies.sh",
+            "problemMatcher": [],
+            "presentation": {
+                "reveal": "silent",
+                "group": "watch"
+            }
+        },
 		{
             "label": "watch",
             "dependsOn": [
+                "ensure-dependencies",
                 "npm: watch:tsc",
                 "npm: watch:esbuild"
             ],
+            "dependsOrder": "sequence",
             "presentation": {
                 "reveal": "never"
             },

@@ -60,6 +60,8 @@ cd vibe-code-guardian
 npm install
 ```
 
+Dependency installation is also bootstrapped automatically for local development: pressing **F5**, running `./scripts/build.sh build`, or running `./scripts/build.sh test` will call `scripts/ensure-dependencies.sh` first and install missing Node dependencies when needed.
+
 ---
 
 ## Building
