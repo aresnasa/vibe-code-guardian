@@ -177,6 +177,7 @@ let gitGraphTreeProvider: GitGraphTreeProvider;
 let gitGraphWebview: GitGraphWebviewManager;
 let guardianMainStatusBarItem: vscode.StatusBarItem;
 let guardianInfoStatusBarItem: vscode.StatusBarItem;
+let guardianPushAllStatusBarItem: vscode.StatusBarItem;
 
 async function syncSettingsFromConfiguration(): Promise<void> {
     const config = vscode.workspace.getConfiguration('vibeCodeGuardian');
@@ -205,6 +206,7 @@ function applyRuntimeSettings(context: vscode.ExtensionContext): void {
     const settings = checkpointManager.getSettings();
     stateMonitor.setAutoCommit(settings.trackingMode === 'full');
     updateGuardianInfoStatusBar();
+    void updateGuardianPushAllStatusBar();
     startAutoSaveTimer(context);
 }
 
@@ -1312,6 +1314,7 @@ function registerCommands(context: vscode.ExtensionContext) {
                 cancellable: false
             }, async () => {
                 const result = await gitManager.commitAndPushAllRemotes();
+                await updateGuardianPushAllStatusBar();
                 if (result.success) {
                     const commitInfo = result.commitHash ? ` Commit ${result.commitHash.substring(0, 7)}.` : '';
                     vscode.window.showInformationMessage(`✅ ${result.message}.${commitInfo}`);
@@ -1842,6 +1845,13 @@ function setupEventListeners(context: vscode.ExtensionContext) {
     context.subscriptions.push(
         vscode.window.onDidChangeActiveTextEditor(() => {
             gitManager.reinitializeForActiveEditor();
+            void updateGuardianPushAllStatusBar();
+        })
+    );
+
+    context.subscriptions.push(
+        vscode.workspace.onDidSaveTextDocument(() => {
+            void updateGuardianPushAllStatusBar();
         })
     );
 
@@ -1903,6 +1913,7 @@ function setupEventListeners(context: vscode.ExtensionContext) {
                     await notificationManager.showInformationMessage(`💾 User checkpoint: ${checkpoint.name}`);
                 }
                 treeProvider.refresh();
+                void updateGuardianPushAllStatusBar();
             } else {
                 console.log(`🔇 Skipped user checkpoint: significance=${significance.score} (threshold=20)`);
             }
@@ -1919,10 +1930,12 @@ function setupEventListeners(context: vscode.ExtensionContext) {
     checkpointManager.onCheckpointCreated(() => {
         treeProvider.refresh();
         gitGraphTreeProvider.refresh();
+        void updateGuardianPushAllStatusBar();
     });
     checkpointManager.onCheckpointDeleted(() => {
         treeProvider.refresh();
         gitGraphTreeProvider.refresh();
+        void updateGuardianPushAllStatusBar();
     });
     checkpointManager.onMilestoneChanged(() => {
         treeProvider.refresh();
@@ -1995,6 +2008,15 @@ function createGuardianStatusBars(context: vscode.ExtensionContext) {
     updateGuardianInfoStatusBar();
     guardianInfoStatusBarItem.show();
     context.subscriptions.push(guardianInfoStatusBarItem);
+
+    guardianPushAllStatusBarItem = vscode.window.createStatusBarItem(vscode.StatusBarAlignment.Left, 100);
+    guardianPushAllStatusBarItem.command = 'vibeCodeGuardian.pushAll';
+    guardianPushAllStatusBarItem.text = '$(repo-push) Push All';
+    guardianPushAllStatusBarItem.tooltip = '检查代码变更，自动生成提交说明，并推送到所有 Git 远端仓库';
+    guardianPushAllStatusBarItem.show();
+    context.subscriptions.push(guardianPushAllStatusBarItem);
+
+    void updateGuardianPushAllStatusBar();
 }
 
 /**
@@ -2017,6 +2039,37 @@ function updateGuardianInfoStatusBar(activeName?: string) {
         guardianInfoStatusBarItem.text = `$(milestone) 无里程碑 ${trackingIcon}`;
         guardianInfoStatusBarItem.backgroundColor = new vscode.ThemeColor('statusBarItem.warningBackground');
     }
+}
+
+async function updateGuardianPushAllStatusBar(): Promise<void> {
+    if (!guardianPushAllStatusBarItem || !gitManager) { return; }
+
+    if (!(await gitManager.isGitRepository())) {
+        guardianPushAllStatusBarItem.text = '$(repo-push) Push All';
+        guardianPushAllStatusBarItem.tooltip = '当前工作区不是 Git 仓库';
+        guardianPushAllStatusBarItem.backgroundColor = new vscode.ThemeColor('statusBarItem.warningBackground');
+        return;
+    }
+
+    const [changedFiles, remotes, branch] = await Promise.all([
+        gitManager.getChangedFiles(),
+        gitManager.getRemoteList(),
+        gitManager.getCurrentBranch()
+    ]);
+    const remoteCount = remotes.filter(remote => remote.pushUrl || remote.fetchUrl).length;
+    const changedCount = changedFiles.length;
+
+    guardianPushAllStatusBarItem.text = `$(repo-push) Push All ${changedCount}/${remoteCount}`;
+    guardianPushAllStatusBarItem.tooltip = [
+        'Push All Remotes',
+        `Branch: ${branch ?? 'detached HEAD'}`,
+        `Changed files: ${changedCount}`,
+        `Remotes: ${remoteCount}`,
+        changedCount > 0
+            ? '点击后会检查差异、自动生成提交说明、创建 commit 并推送到所有远端。'
+            : '点击后会推送当前分支到所有远端；如有新变更会先自动提交。'
+    ].join('\n');
+    guardianPushAllStatusBarItem.backgroundColor = branch ? undefined : new vscode.ThemeColor('statusBarItem.warningBackground');
 }
 
 /**

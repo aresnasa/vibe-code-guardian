@@ -736,6 +736,29 @@ suite('GitManager — multi-user / multi-branch operations', () => {
 		assert.ok(result.message.includes('detached HEAD'));
 	});
 
+	test('getChangedFiles includes staged and untracked files for push-all status', async () => {
+		const fakeGit = {
+			status: async () => ({
+				staged: ['src/staged.ts'],
+				modified: ['src/modified.ts'],
+				created: ['src/created.ts'],
+				deleted: ['src/deleted.ts'],
+				renamed: [{ from: 'src/old.ts', to: 'src/new.ts' }],
+				not_added: ['src/untracked.ts']
+			})
+		};
+		const result = await makeGitManager(fakeGit).getChangedFiles();
+
+		assert.deepStrictEqual(result, [
+			'src/staged.ts',
+			'src/modified.ts',
+			'src/created.ts',
+			'src/deleted.ts',
+			'src/new.ts',
+			'src/untracked.ts'
+		]);
+	});
+
 	// ── getContributors ───────────────────────────────────────────
 	test('getContributors: returns empty array when git is not initialized', async () => {
 		const mgr = new GitManager();

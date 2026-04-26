@@ -1044,10 +1044,12 @@ public/bundles/
         try {
             const status = await this.git.status();
             return [
+                ...status.staged,
                 ...status.modified,
                 ...status.created,
                 ...status.deleted,
-                ...status.renamed.map(r => r.to)
+                ...status.renamed.map(r => r.to),
+                ...status.not_added
             ];
         } catch {
             return [];
