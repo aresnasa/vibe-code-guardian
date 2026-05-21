@@ -8,6 +8,7 @@ import { DatabaseManager } from './databaseManager';
 import { DatabaseTreeProvider, DbTreeItem } from './dbTreeProvider';
 import { DbQueryWebview } from './dbQueryWebview';
 import { DatabaseType, DATABASE_TYPE_META, CliToolInfo } from './types';
+import { detectFormat, ConfigFileFormat } from './configParser';
 
 export function registerDbCommands(
     context: vscode.ExtensionContext,
@@ -377,6 +378,213 @@ export function registerDbCommands(
             const connectionString = buildConnectionString(conn);
             await vscode.env.clipboard.writeText(connectionString);
             vscode.window.showInformationMessage(`📋 Connection string copied to clipboard`);
+        })
+    );
+
+    // Import Connections from Config File
+    context.subscriptions.push(
+        vscode.commands.registerCommand('vibeCodeGuardian.db.importConnections', async () => {
+            // Step 1: Choose import method
+            const importMethod = await vscode.window.showQuickPick(
+                [
+                    {
+                        label: '$(file) Select Config File',
+                        description: 'Choose a JSON, YAML, or CSV file',
+                        detail: 'Import connections from a local config file',
+                        method: 'file' as const
+                    },
+                    {
+                        label: '$(clipboard) Paste Config',
+                        description: 'Paste JSON, YAML, or CSV content directly',
+                        detail: 'Import connections from pasted text',
+                        method: 'paste' as const
+                    }
+                ],
+                { placeHolder: 'How would you like to import connections?', title: 'Import Database Connections' }
+            );
+            if (!importMethod) { return; }
+
+            let content: string | undefined;
+            let format: ConfigFileFormat | undefined;
+
+            if (importMethod.method === 'file') {
+                // Open file picker
+                const fileUris = await vscode.window.showOpenDialog({
+                    canSelectMany: false,
+                    openLabel: 'Import',
+                    title: 'Select Database Config File',
+                    filters: {
+                        'Config Files': ['json', 'yaml', 'yml', 'csv'],
+                        'JSON': ['json'],
+                        'YAML': ['yaml', 'yml'],
+                        'CSV': ['csv'],
+                        'All Files': ['*']
+                    }
+                });
+                if (!fileUris || fileUris.length === 0) { return; }
+
+                const fileUri = fileUris[0];
+                format = detectFormat(fileUri.fsPath);
+                if (!format) {
+                    vscode.window.showErrorMessage('Unsupported file format. Please use .json, .yaml/.yml, or .csv files.');
+                    return;
+                }
+
+                try {
+                    const bytes = await vscode.workspace.fs.readFile(fileUri);
+                    content = new TextDecoder('utf-8').decode(bytes);
+                } catch (error) {
+                    vscode.window.showErrorMessage(`Failed to read file: ${error}`);
+                    return;
+                }
+            } else {
+                // Paste config
+                const formatChoice = await vscode.window.showQuickPick(
+                    [
+                        { label: 'JSON', format: 'json' as ConfigFileFormat },
+                        { label: 'YAML', format: 'yaml' as ConfigFileFormat },
+                        { label: 'CSV', format: 'csv' as ConfigFileFormat }
+                    ],
+                    { placeHolder: 'Select config format', title: 'Config Format' }
+                );
+                if (!formatChoice) { return; }
+                format = formatChoice.format;
+
+                content = await vscode.window.showInputBox({
+                    prompt: `Paste your ${format.toUpperCase()} config`,
+                    placeHolder: format === 'json'
+                        ? '{ "connections": [{ "name": "MyDB", "type": "mysql", "host": "localhost", "port": 3306 }] }'
+                        : format === 'yaml'
+                            ? 'connections:\n  - name: MyDB\n    type: mysql\n    host: localhost\n    port: 3306'
+                            : 'name,type,host,port,username,password,database',
+                    title: `Paste ${format.toUpperCase()} Config`
+                });
+                if (!content) { return; }
+            }
+
+            // Import the connections
+            try {
+                const result = await dbManager.importConnections(content!, format!);
+
+                // Show results
+                if (result.added > 0) {
+                    vscode.window.showInformationMessage(
+                        `✅ Imported ${result.added} connection(s) successfully!`
+                    );
+                }
+
+                if (result.warnings.length > 0) {
+                    const showWarnings = await vscode.window.showWarningMessage(
+                        `⚠️ ${result.warnings.length} warning(s) during import`,
+                        'Show Details',
+                        'Dismiss'
+                    );
+                    if (showWarnings === 'Show Details') {
+                        const outputChannel = vscode.window.createOutputChannel('DB Import Warnings');
+                        result.warnings.forEach(w => outputChannel.appendLine(`⚠️ ${w}`));
+                        outputChannel.show(true);
+                    }
+                }
+
+                if (result.errors.length > 0) {
+                    const showErrors = await vscode.window.showErrorMessage(
+                        `❌ ${result.errors.length} error(s) during import. ${result.added} connection(s) were still added.`,
+                        'Show Errors',
+                        'Dismiss'
+                    );
+                    if (showErrors === 'Show Errors') {
+                        const outputChannel = vscode.window.createOutputChannel('DB Import Errors');
+                        result.errors.forEach(e => outputChannel.appendLine(`❌ ${e}`));
+                        result.warnings.forEach(w => outputChannel.appendLine(`⚠️ ${w}`));
+                        outputChannel.show(true);
+                    }
+                }
+
+                if (result.added === 0 && result.errors.length > 0) {
+                    vscode.window.showErrorMessage('No connections were imported due to errors. Please check the config file format.');
+                }
+            } catch (error) {
+                vscode.window.showErrorMessage(`Import failed: ${error}`);
+            }
+        })
+    );
+
+    // Export Connections to Config File
+    context.subscriptions.push(
+        vscode.commands.registerCommand('vibeCodeGuardian.db.exportConnections', async () => {
+            const connections = dbManager.getConnections();
+            if (connections.length === 0) {
+                vscode.window.showWarningMessage('No connections to export.');
+                return;
+            }
+
+            // Choose export format
+            const formatChoice = await vscode.window.showQuickPick(
+                [
+                    { label: '$(json) JSON', description: 'Structured JSON format', format: 'json' as ConfigFileFormat },
+                    { label: '$(file-code) YAML', description: 'Human-readable YAML format', format: 'yaml' as ConfigFileFormat },
+                    { label: '$(table) CSV', description: 'Spreadsheet-compatible CSV format', format: 'csv' as ConfigFileFormat }
+                ],
+                { placeHolder: 'Select export format', title: 'Export Database Connections' }
+            );
+            if (!formatChoice) { return; }
+
+            const format = formatChoice.format;
+            const content = dbManager.exportConnections(format);
+
+            // Choose export destination
+            const exportMethod = await vscode.window.showQuickPick(
+                [
+                    {
+                        label: '$(file-directory) Save to File',
+                        description: 'Save as a config file',
+                        method: 'file' as const
+                    },
+                    {
+                        label: '$(copy) Copy to Clipboard',
+                        description: 'Copy config content to clipboard',
+                        method: 'clipboard' as const
+                    },
+                    {
+                        label: '$(eye) Preview in Editor',
+                        description: 'Open in a new editor tab to review',
+                        method: 'preview' as const
+                    }
+                ],
+                { placeHolder: 'How would you like to export?' }
+            );
+            if (!exportMethod) { return; }
+
+            if (exportMethod.method === 'file') {
+                const ext = format === 'yaml' ? 'yaml' : format;
+                const defaultName = `db-connections.${ext}`;
+                const uri = await vscode.window.showSaveDialog({
+                    defaultUri: vscode.Uri.file(defaultName),
+                    filters: {
+                        [format.toUpperCase()]: [ext],
+                        'All Files': ['*']
+                    },
+                    title: 'Save Database Connections Config'
+                });
+                if (!uri) { return; }
+
+                const encoder = new TextEncoder();
+                await vscode.workspace.fs.writeFile(uri, encoder.encode(content));
+                vscode.window.showInformationMessage(`✅ Exported ${connections.length} connection(s) to ${uri.fsPath}`);
+
+            } else if (exportMethod.method === 'clipboard') {
+                await vscode.env.clipboard.writeText(content);
+                vscode.window.showInformationMessage(`📋 ${connections.length} connection(s) copied as ${format.toUpperCase()}`);
+
+            } else {
+                // Preview
+                const doc = await vscode.workspace.openTextDocument({
+                    content,
+                    language: format === 'json' ? 'json' : format === 'yaml' ? 'yaml' : 'plaintext'
+                });
+                await vscode.window.showTextDocument(doc, { preview: true });
+                vscode.window.showInformationMessage(`📋 Preview: ${connections.length} connection(s) exported as ${format.toUpperCase()}`);
+            }
         })
     );
 }

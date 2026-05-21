@@ -7,6 +7,7 @@ import * as vscode from 'vscode';
 import * as crypto from 'crypto';
 import { DatabaseConnection, DatabaseType, ConnectionStatus, QueryResult, DatabaseInfo, TableInfo, ColumnInfo, CliToolInfo, DATABASE_TYPE_META } from './types';
 import { DatabaseConnector, checkAllCliTools, RedisConnector, KafkaConnector } from './cliConnector';
+import { ImportedConnection, ParseResult, ConfigFileFormat, parseConfig, detectFormat, exportToJson, exportToYaml, exportToCsv } from './configParser';
 
 const CONNECTIONS_KEY = 'vibeCodeGuardian.db.connections';
 
@@ -192,6 +193,74 @@ export class DatabaseManager {
             throw new Error('Connection not found or not Kafka type');
         }
         return KafkaConnector.getConsumerGroups(conn);
+    }
+
+    /** Import connections from a config file content */
+    async importConnections(content: string, format: ConfigFileFormat): Promise<{ added: number; errors: string[]; warnings: string[] }> {
+        const result = parseConfig(content, format);
+        let added = 0;
+
+        for (const conn of result.connections) {
+            try {
+                await this.addConnection({
+                    name: conn.name,
+                    type: conn.type,
+                    host: conn.host,
+                    port: conn.port,
+                    username: conn.username,
+                    password: conn.password,
+                    database: conn.database,
+                    options: conn.options
+                });
+                added++;
+            } catch (error) {
+                result.errors.push({ message: `Failed to add connection "${conn.name}": ${(error as Error).message}` });
+            }
+        }
+
+        return {
+            added,
+            errors: result.errors.map(e => e.message),
+            warnings: result.warnings
+        };
+    }
+
+    /** Export all connections to a config format */
+    exportConnections(format: ConfigFileFormat): string {
+        const conns: ImportedConnection[] = this.getConnections().map(conn => ({
+            name: conn.name,
+            type: conn.type,
+            host: conn.host,
+            port: conn.port,
+            username: conn.username,
+            password: conn.password,
+            database: conn.database,
+            options: conn.options
+        }));
+
+        switch (format) {
+            case 'json': return exportToJson(conns);
+            case 'yaml': return exportToYaml(conns);
+            case 'csv': return exportToCsv(conns);
+            default: return exportToJson(conns);
+        }
+    }
+
+    /** Import connections from a file URI */
+    async importFromFile(fileUri: vscode.Uri): Promise<{ added: number; errors: string[]; warnings: string[] }> {
+        const filePath = fileUri.fsPath;
+        const format = detectFormat(filePath);
+        if (!format) {
+            return {
+                added: 0,
+                errors: [`Unsupported file format. Please use .json, .yaml/.yml, or .csv files.`],
+                warnings: []
+            };
+        }
+
+        const content = await vscode.workspace.fs.readFile(fileUri);
+        const text = new TextDecoder('utf-8').decode(content);
+        return this.importConnections(text, format);
     }
 
     dispose(): void {
