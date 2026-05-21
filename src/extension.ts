@@ -14,6 +14,9 @@ import { CheckpointType, CheckpointSource, ChangedFile, FileChangeType, CommitLa
 import { getLanguageDisplayName, getNextLanguage, getNotificationLevelDisplayName, getNextNotificationLevel, getPushStrategyDisplayName, getNextPushStrategy, getTrackingModeDisplayName, getNextTrackingMode } from './languageConfig';
 import { GitGraphTreeProvider, GitGraphTreeItem } from './gitGraphTreeProvider';
 import { GitGraphWebviewManager } from './gitGraphWebview';
+import { DatabaseManager } from './db/databaseManager';
+import { DatabaseTreeProvider } from './db/dbTreeProvider';
+import { registerDbCommands } from './db/dbCommands';
 
 /**
  * Smart Notification Manager
@@ -335,6 +338,21 @@ export async function activate(context: vscode.ExtensionContext) {
         applyRuntimeSettings(context);
         stateMonitor.start();
         context.subscriptions.push({ dispose: () => stateMonitor.dispose() });
+
+        // Initialize Database Manager
+        const dbManager = new DatabaseManager(context);
+        context.subscriptions.push({ dispose: () => dbManager.dispose() });
+
+        // Register Database Tree View
+        const dbTreeProvider = new DatabaseTreeProvider(dbManager);
+        const dbTreeView = vscode.window.createTreeView('vibeCodeGuardian.dbExplorer', {
+            treeDataProvider: dbTreeProvider,
+            showCollapseAll: true
+        });
+        context.subscriptions.push(dbTreeView);
+
+        // Register Database Commands
+        registerDbCommands(context, dbManager, dbTreeProvider);
 
         // Register all commands
         registerCommands(context);

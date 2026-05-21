@@ -353,13 +353,23 @@ zed_build_wasm() {
 
     pushd "$ZED_SUBMODULE_DIR" > /dev/null
 
-    # Ensure the wasm target is installed
-    if ! rustup target list --installed | grep -q "$WASM_TARGET"; then
-        log_info "Installing ${WASM_TARGET} target..."
-        rustup target add "$WASM_TARGET"
+    # Ensure the wasm target is installed for the stable toolchain
+    if ! rustup target list --installed --toolchain stable | grep -q "$WASM_TARGET"; then
+        log_info "Installing ${WASM_TARGET} target for stable toolchain..."
+        rustup target add "$WASM_TARGET" --toolchain stable
     fi
 
-    cargo build --target "$WASM_TARGET" --release 2>&1
+    # Use rustup's cargo/rustc explicitly to avoid Homebrew Rust conflicts
+    # Homebrew's Rust (/opt/homebrew) doesn't have wasm32-wasip1 sysroot
+    local rustup_cargo
+    rustup_cargo="$(rustup which cargo --toolchain stable 2>/dev/null)"
+    if [ -n "$rustup_cargo" ]; then
+        log_info "Using rustup stable toolchain: $rustup_cargo"
+        RUSTC="$(rustup which rustc --toolchain stable)" "$rustup_cargo" build --target "$WASM_TARGET" --release 2>&1
+    else
+        log_warning "rustup not found, falling back to system cargo"
+        cargo build --target "$WASM_TARGET" --release 2>&1
+    fi
     log_success "Zed extension compiled to wasm successfully"
 
     popd > /dev/null
