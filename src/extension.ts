@@ -17,6 +17,7 @@ import { GitGraphWebviewManager } from './gitGraphWebview';
 import { DatabaseManager } from './db/databaseManager';
 import { DatabaseTreeProvider } from './db/dbTreeProvider';
 import { registerDbCommands } from './db/dbCommands';
+import { DATABASE_TYPE_META, DatabaseType } from './db/types';
 
 /**
  * Smart Notification Manager
@@ -181,6 +182,8 @@ let gitGraphWebview: GitGraphWebviewManager;
 let guardianMainStatusBarItem: vscode.StatusBarItem;
 let guardianInfoStatusBarItem: vscode.StatusBarItem;
 let guardianPushAllStatusBarItem: vscode.StatusBarItem;
+let guardianDbStatusBarItem: vscode.StatusBarItem;
+let dbManager: DatabaseManager;
 
 async function syncSettingsFromConfiguration(): Promise<void> {
     const config = vscode.workspace.getConfiguration('vibeCodeGuardian');
@@ -340,7 +343,7 @@ export async function activate(context: vscode.ExtensionContext) {
         context.subscriptions.push({ dispose: () => stateMonitor.dispose() });
 
         // Initialize Database Manager
-        const dbManager = new DatabaseManager(context);
+        dbManager = new DatabaseManager(context);
         context.subscriptions.push({ dispose: () => dbManager.dispose() });
 
         // Register Database Tree View
@@ -2034,6 +2037,17 @@ function createGuardianStatusBars(context: vscode.ExtensionContext) {
     guardianPushAllStatusBarItem.show();
     context.subscriptions.push(guardianPushAllStatusBarItem);
 
+    // DB status bar — shows active database connections count
+    guardianDbStatusBarItem = vscode.window.createStatusBarItem(vscode.StatusBarAlignment.Left, 99);
+    guardianDbStatusBarItem.command = 'vibeCodeGuardian.db.openManager';
+    guardianDbStatusBarItem.tooltip = '数据库连接管理 — 点击查看/管理数据库连接';
+    updateDbStatusBar();
+    guardianDbStatusBarItem.show();
+    context.subscriptions.push(guardianDbStatusBarItem);
+
+    // Listen for DB connection changes to update status bar
+    dbManager.onDidChangeConnections(() => updateDbStatusBar());
+
     void updateGuardianPushAllStatusBar();
 }
 
@@ -2056,6 +2070,30 @@ function updateGuardianInfoStatusBar(activeName?: string) {
     } else {
         guardianInfoStatusBarItem.text = `$(milestone) 无里程碑 ${trackingIcon}`;
         guardianInfoStatusBarItem.backgroundColor = new vscode.ThemeColor('statusBarItem.warningBackground');
+    }
+}
+
+function updateDbStatusBar() {
+    if (!guardianDbStatusBarItem || !dbManager) { return; }
+    const connections = dbManager.getConnections();
+    const connectedCount = connections.filter(c => c.status === 'connected').length;
+    const totalCount = connections.length;
+
+    if (totalCount === 0) {
+        guardianDbStatusBarItem.text = '$(database) DB';
+        guardianDbStatusBarItem.backgroundColor = undefined;
+        guardianDbStatusBarItem.tooltip = '数据库 — 无连接，点击添加';
+    } else if (connectedCount > 0) {
+        guardianDbStatusBarItem.text = `$(database) DB ${connectedCount}/${totalCount}`;
+        guardianDbStatusBarItem.backgroundColor = undefined;
+        const connList = connections.map(c =>
+            `${c.status === 'connected' ? '🟢' : '⚪'} ${DATABASE_TYPE_META[c.type].icon} ${c.name} (${DATABASE_TYPE_META[c.type].label} ${c.host}:${c.port})`
+        ).join('\n');
+        guardianDbStatusBarItem.tooltip = `数据库连接 (${connectedCount} 已连接 / ${totalCount} 总计)\n${connList}\n\n点击管理数据库连接`;
+    } else {
+        guardianDbStatusBarItem.text = `$(database) DB 0/${totalCount}`;
+        guardianDbStatusBarItem.backgroundColor = new vscode.ThemeColor('statusBarItem.warningBackground');
+        guardianDbStatusBarItem.tooltip = `数据库 — ${totalCount} 个连接未激活，点击管理`;
     }
 }
 
@@ -2143,6 +2181,38 @@ function showGuardianPanel() {
             label: '$(history) 管理里程碑',
             action: 'showMilestones'
         },
+        // ── 数据库 ────────────────────────────────────
+        { label: '数据库 / Database', kind: vscode.QuickPickItemKind.Separator },
+        {
+            label: '$(add) 添加数据库连接',
+            description: 'MySQL · PostgreSQL · Redis · MongoDB · Kafka · Cassandra · ClickHouse · Doris',
+            detail: '连接到数据库，浏览表结构和执行查询',
+            action: 'dbAddConnection'
+        },
+        {
+            label: '$(database) 数据库管理器',
+            description: dbManager ? `${dbManager.getConnections().filter(c => c.status === 'connected').length}/${dbManager.getConnections().length} 已连接` : '0/0',
+            detail: '查看连接状态、浏览数据库、执行查询',
+            action: 'dbOpenManager'
+        },
+        {
+            label: '$(go-to-file) 导入连接配置',
+            description: '从 JSON / YAML / CSV 文件导入',
+            detail: '批量导入数据库连接配置',
+            action: 'dbImportConnections'
+        },
+        {
+            label: '$(export) 导出连接配置',
+            description: '导出为 JSON / YAML / CSV',
+            detail: '备份或分享数据库连接配置',
+            action: 'dbExportConnections'
+        },
+        {
+            label: '$(terminal) 检查 CLI 工具',
+            description: '检查数据库客户端工具是否可用',
+            detail: 'mysql · psql · redis-cli · mongosh · cqlsh · clickhouse-client',
+            action: 'dbCheckCliTools'
+        },
         // ── 设置 ──────────────────────────────────────
         { label: '设置', kind: vscode.QuickPickItemKind.Separator },
         {
@@ -2224,6 +2294,21 @@ function showGuardianPanel() {
                 break;
             case 'toggleMilestone':
                 vscode.commands.executeCommand('vibeCodeGuardian.toggleMilestone');
+                break;
+            case 'dbAddConnection':
+                vscode.commands.executeCommand('vibeCodeGuardian.db.addConnection');
+                break;
+            case 'dbOpenManager':
+                vscode.commands.executeCommand('vibeCodeGuardian.db.openManager');
+                break;
+            case 'dbImportConnections':
+                vscode.commands.executeCommand('vibeCodeGuardian.db.importConnections');
+                break;
+            case 'dbExportConnections':
+                vscode.commands.executeCommand('vibeCodeGuardian.db.exportConnections');
+                break;
+            case 'dbCheckCliTools':
+                vscode.commands.executeCommand('vibeCodeGuardian.db.checkCliTools');
                 break;
         }
     });
