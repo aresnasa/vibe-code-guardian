@@ -116,7 +116,7 @@ export class DatabaseManager {
         } catch (error) {
             conn.status = 'error';
             this._onDidChangeTreeData.fire();
-            return false;
+            throw error; // re-throw so callers receive the real error message
         }
     }
 

@@ -214,6 +214,20 @@ do_build() {
         local size
         size=$(du -h dist/extension.js | cut -f1)
         log_success "dist/extension.js (${size})"
+
+        # Sync built bundle to any locally installed version of the extension
+        local pkg_name
+        pkg_name=$(node -p "require('./package.json').publisher + '.' + require('./package.json').name" 2>/dev/null)
+        if [ -n "$pkg_name" ]; then
+            local ext_dir="$HOME/.vscode/extensions"
+            for installed_dir in "$ext_dir/${pkg_name}"-*/; do
+                if [ -d "$installed_dir/dist" ]; then
+                    cp dist/extension.js "$installed_dir/dist/extension.js"
+                    [ -f dist/extension.js.map ] && cp dist/extension.js.map "$installed_dir/dist/extension.js.map"
+                    log_success "Synced to ${installed_dir}"
+                fi
+            done
+        fi
     else
         log_error "Build output not found: dist/extension.js"
         return 1

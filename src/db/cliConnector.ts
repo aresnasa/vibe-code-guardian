@@ -4,6 +4,7 @@
  */
 
 import { execFile } from 'child_process';
+import { createConnection, RowDataPacket, FieldPacket, ResultSetHeader } from 'mysql2/promise';
 import { DatabaseConnection, QueryResult, DatabaseInfo, TableInfo, ColumnInfo, CliToolInfo, DATABASE_TYPE_META } from './types';
 
 /**
@@ -60,135 +61,100 @@ export async function checkAllCliTools(): Promise<CliToolInfo[]> {
 }
 
 /**
- * MySQL / Doris connector (Doris uses MySQL protocol)
+ * MySQL / Doris connector — uses mysql2 Node.js driver (avoids CLI mysql_native_password issues)
  */
 export class MySqlConnector {
+    private static _makeConfig(conn: DatabaseConnection, database?: string) {
+        return {
+            host: conn.host,
+            port: conn.port,
+            user: conn.username || 'root',
+            password: conn.password || '',
+            database: database || conn.database || undefined,
+            connectTimeout: 10000,
+        };
+    }
+
     static async testConnection(conn: DatabaseConnection): Promise<boolean> {
+        const connection = await createConnection(MySqlConnector._makeConfig(conn));
         try {
-            const args = [
-                '-h', conn.host,
-                '-P', String(conn.port),
-                '-u', conn.username || 'root',
-                ...(conn.password ? [`-p${conn.password}`] : []),
-                ...(conn.database ? [conn.database] : []),
-                '-e', 'SELECT 1'
-            ];
-            await execCommand('mysql', args, { timeout: 10000 });
+            await connection.query('SELECT 1');
             return true;
-        } catch {
-            return false;
+        } finally {
+            await connection.end().catch(() => { /* ignore */ });
         }
     }
 
     static async listDatabases(conn: DatabaseConnection): Promise<DatabaseInfo[]> {
-        const args = [
-            '-h', conn.host,
-            '-P', String(conn.port),
-            '-u', conn.username || 'root',
-            ...(conn.password ? [`-p${conn.password}`] : []),
-            '-e', 'SHOW DATABASES'
-        ];
-        const { stdout } = await execCommand('mysql', args);
-        return stdout.trim().split('\n').slice(1)
-            .filter(db => !['information_schema', 'mysql', 'performance_schema', 'sys'].includes(db.trim()))
-            .map(db => ({ name: db.trim(), type: 'database' as const }));
+        const connection = await createConnection(MySqlConnector._makeConfig(conn));
+        try {
+            const [rows] = await connection.query<RowDataPacket[]>('SHOW DATABASES');
+            return rows
+                .map(r => ({ name: String(Object.values(r)[0] ?? ''), type: 'database' as const }))
+                .filter(db => !['information_schema', 'mysql', 'performance_schema', 'sys'].includes(db.name));
+        } finally {
+            await connection.end().catch(() => { /* ignore */ });
+        }
     }
 
     static async listTables(conn: DatabaseConnection, database: string): Promise<TableInfo[]> {
-        const args = [
-            '-h', conn.host,
-            '-P', String(conn.port),
-            '-u', conn.username || 'root',
-            ...(conn.password ? [`-p${conn.password}`] : []),
-            database,
-            '-e', 'SHOW TABLE STATUS'
-        ];
+        const connection = await createConnection(MySqlConnector._makeConfig(conn, database));
         try {
-            const { stdout } = await execCommand('mysql', args);
-            const lines = stdout.trim().split('\n').slice(1);
-            return lines.map(line => {
-                const parts = line.split('\t');
-                return {
-                    name: parts[0]?.trim() || '',
-                    type: (parts[1]?.trim() === 'VIEW' ? 'view' : 'table') as 'table' | 'view',
-                    rowCount: parts[4] ? parseInt(parts[4], 10) : undefined
-                };
-            }).filter(t => t.name);
-        } catch {
-            // Fallback: simpler query
-            const args2 = [
-                '-h', conn.host,
-                '-P', String(conn.port),
-                '-u', conn.username || 'root',
-                ...(conn.password ? [`-p${conn.password}`] : []),
-                database,
-                '-e', 'SHOW TABLES'
-            ];
-            const { stdout } = await execCommand('mysql', args2);
-            return stdout.trim().split('\n').slice(1)
-                .map(t => ({ name: t.trim(), type: 'table' as const }));
+            const [rows] = await connection.query<RowDataPacket[]>('SHOW TABLE STATUS');
+            return rows.map(r => ({
+                name: (r['Name'] as string) || '',
+                type: (r['Engine'] === null ? 'view' : 'table') as 'table' | 'view',
+                rowCount: r['Rows'] !== undefined ? Number(r['Rows']) : undefined
+            })).filter(t => t.name);
+        } finally {
+            await connection.end().catch(() => { /* ignore */ });
         }
     }
 
     static async describeTable(conn: DatabaseConnection, database: string, table: string): Promise<ColumnInfo[]> {
-        const args = [
-            '-h', conn.host,
-            '-P', String(conn.port),
-            '-u', conn.username || 'root',
-            ...(conn.password ? [`-p${conn.password}`] : []),
-            database,
-            '-e', `DESCRIBE ${table}`
-        ];
-        const { stdout } = await execCommand('mysql', args);
-        return stdout.trim().split('\n').slice(1).map(line => {
-            const parts = line.split('\t');
-            return {
-                name: parts[0]?.trim() || '',
-                type: parts[1]?.trim() || '',
-                nullable: parts[2]?.trim() === 'YES',
-                defaultValue: parts[4]?.trim() || undefined,
-                isPrimaryKey: parts[3]?.trim() === 'PRI'
-            };
-        });
+        const connection = await createConnection(MySqlConnector._makeConfig(conn, database));
+        try {
+            const [rows] = await connection.query<RowDataPacket[]>('DESCRIBE ??', [table]);
+            return rows.map(r => ({
+                name: (r['Field'] as string) || '',
+                type: (r['Type'] as string) || '',
+                nullable: r['Null'] === 'YES',
+                defaultValue: r['Default'] != null ? String(r['Default']) : undefined,
+                isPrimaryKey: r['Key'] === 'PRI'
+            }));
+        } finally {
+            await connection.end().catch(() => { /* ignore */ });
+        }
     }
 
     static async executeQuery(conn: DatabaseConnection, query: string, database?: string): Promise<QueryResult> {
         const start = Date.now();
-        const args = [
-            '-h', conn.host,
-            '-P', String(conn.port),
-            '-u', conn.username || 'root',
-            ...(conn.password ? [`-p${conn.password}`] : []),
-            ...(database ? [database] : (conn.database ? [conn.database] : [])),
-            '-e', query
-        ];
+        const connection = await createConnection(MySqlConnector._makeConfig(conn, database));
         try {
-            const { stdout, stderr } = await execCommand('mysql', args, { timeout: 60000 });
+            const queryResult = await connection.query(query);
             const executionTime = Date.now() - start;
-
-            if (!stdout.trim()) {
-                return {
-                    columns: [],
-                    rows: [],
-                    affectedRows: stderr.includes('changed') ? parseInt(stderr.match(/(\d+) row/)?.[1] || '0', 10) : undefined,
-                    executionTime
-                };
+            const rawRows = queryResult[0];
+            const fields = queryResult[1] as FieldPacket[] | null;
+            if (!Array.isArray(rawRows)) {
+                const header = rawRows as ResultSetHeader;
+                return { columns: [], rows: [], affectedRows: header.affectedRows, executionTime };
             }
-
-            const lines = stdout.trim().split('\n');
-            const columns = lines[0].split('\t').map(c => c.trim());
-            const rows = lines.slice(1).map(line => {
-                const values = line.split('\t');
-                const row: Record<string, unknown> = {};
-                columns.forEach((col, i) => {
-                    row[col] = values[i]?.trim() ?? null;
-                });
-                return row;
-            });
-
-            return { columns, rows, rowCount: rows.length, executionTime };
+            const typedRows = rawRows as RowDataPacket[];
+            const columns = fields ? fields.map(f => f.name) : (typedRows.length > 0 ? Object.keys(typedRows[0]) : []);
+            return {
+                columns,
+                rows: typedRows.map(r => {
+                    const out: Record<string, unknown> = {};
+                    columns.forEach(c => { out[c] = (r as Record<string, unknown>)[c] ?? null; });
+                    return out;
+                }),
+                rowCount: typedRows.length,
+                executionTime
+            };
         } catch (error) {
             return { columns: [], rows: [], executionTime: Date.now() - start, error: String(error) };
+        } finally {
+            await connection.end().catch(() => { /* ignore */ });
         }
     }
 }

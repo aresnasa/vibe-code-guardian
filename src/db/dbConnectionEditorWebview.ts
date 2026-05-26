@@ -653,7 +653,7 @@ connections:
                     if (msg.success) {
                         showStatus('✅ Connection test successful!', 'success');
                     } else {
-                        showStatus('❌ Connection test failed. Check settings and ensure CLI tool is installed.', 'error');
+                        showStatus('❌ ' + (msg.error || 'Connection test failed. Check settings and ensure CLI tool is installed.'), 'error');
                     }
                     break;
 

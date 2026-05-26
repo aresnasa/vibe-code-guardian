@@ -2,7 +2,7 @@
   "name": "vibe-code-guardian",
   "displayName": "Vibe Code Guardian",
   "description": "Game-like checkpoint system for AI-assisted coding - save, load, and rollback your vibe coding sessions",
-  "version": "0.55.0",
+  "version": "0.56.0",
   "publisher": "vibe-coder",
   "license": "MIT",
   "icon": "images/icon.png",
@@ -801,6 +801,7 @@
     "glob": "^10.0.0"
   },
   "dependencies": {
+    "mysql2": "^3.22.3",
     "simple-git": "^3.36.0"
   }
 }
