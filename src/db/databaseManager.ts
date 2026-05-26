@@ -85,6 +85,26 @@ export class DatabaseManager {
         return true;
     }
 
+    /** Duplicate an existing connection (clones all settings, appends " (Copy)" to name) */
+    async duplicateConnection(id: string): Promise<DatabaseConnection | undefined> {
+        const conn = this.connections.get(id);
+        if (!conn) { return undefined; }
+
+        const duplicate: DatabaseConnection = {
+            ...conn,
+            id: this.generateId(),
+            name: `${conn.name} (Copy)`,
+            status: 'disconnected',
+            createdAt: Date.now(),
+            lastConnected: undefined,
+        };
+        this.connections.set(duplicate.id, duplicate);
+        await this.saveConnections();
+        this._onDidChangeConnections.fire();
+        this._onDidChangeTreeData.fire();
+        return duplicate;
+    }
+
     /** Remove a database connection */
     async removeConnection(id: string): Promise<boolean> {
         const removed = this.connections.delete(id);

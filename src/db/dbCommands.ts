@@ -8,7 +8,7 @@ import { DatabaseManager } from "./databaseManager";
 import { DatabaseTreeProvider, DbTreeItem } from "./dbTreeProvider";
 import { DbQueryWebview } from "./dbQueryWebview";
 import { DbConnectionEditorWebview } from "./dbConnectionEditorWebview";
-import { DatabaseType, DATABASE_TYPE_META, CliToolInfo } from "./types";
+import { DATABASE_TYPE_META } from "./types";
 import { detectFormat, ConfigFileFormat } from "./configParser";
 
 export function registerDbCommands(
@@ -29,118 +29,10 @@ export function registerDbCommands(
     vscode.commands.registerCommand(
       "vibeCodeGuardian.db.addConnection",
       async () => {
-        // Step 1: Choose database type
-        const dbTypes = Object.values(DATABASE_TYPE_META);
-        const selectedType = await vscode.window.showQuickPick(
-          dbTypes.map((meta) => ({
-            label: `${meta.icon} ${meta.label}`,
-            description: meta.description,
-            detail: `Default port: ${meta.defaultPort} · CLI: ${meta.cliTool}`,
-            meta,
-          })),
-          {
-            placeHolder: "Select database type",
-            title: "Add Database Connection",
-          },
-        );
-        if (!selectedType) {
-          return;
-        }
-
-        const meta = selectedType.meta;
-
-        // Step 2: Connection name
-        const name = await vscode.window.showInputBox({
-          prompt: "Connection name",
-          value: `${meta.label} Connection`,
-          placeHolder: "e.g., Production MySQL",
-        });
-        if (!name) {
-          return;
-        }
-
-        // Step 3: Host
-        const host = await vscode.window.showInputBox({
-          prompt: "Host address",
-          value: "localhost",
-          placeHolder: "e.g., localhost or 192.168.1.100",
-        });
-        if (!host) {
-          return;
-        }
-
-        // Step 4: Port
-        const portStr = await vscode.window.showInputBox({
-          prompt: "Port number",
-          value: String(meta.defaultPort),
-          placeHolder: String(meta.defaultPort),
-        });
-        if (!portStr) {
-          return;
-        }
-        const port = parseInt(portStr, 10);
-        if (isNaN(port)) {
-          vscode.window.showErrorMessage("Invalid port number");
-          return;
-        }
-
-        // Step 5: Username
-        const username = await vscode.window.showInputBox({
-          prompt: "Username (optional for some databases)",
-          value:
-            meta.type === "redis"
-              ? ""
-              : meta.type === "clickhouse"
-                ? "default"
-                : "root",
-          placeHolder: "Username",
-        });
-
-        // Step 6: Password
-        const password = await vscode.window.showInputBox({
-          prompt: "Password (leave empty if none)",
-          password: true,
-          placeHolder: "Password",
-        });
-
-        // Step 7: Default database
-        const database = await vscode.window.showInputBox({
-          prompt: "Default database (optional)",
-          placeHolder:
-            meta.type === "redis" ? "DB index (0-15)" : "Database name",
-        });
-
-        // Add connection
-        try {
-          const conn = await dbManager.addConnection({
-            name,
-            type: meta.type,
-            host,
-            port,
-            username: username || undefined,
-            password: password || undefined,
-            database: database || undefined,
-          });
-
-          vscode.window.showInformationMessage(
-            `✅ Database connection "${name}" added`,
-          );
-
-          // Offer to test connection
-          const testNow = await vscode.window.showInformationMessage(
-            "Test the connection now?",
-            "Test Now",
-            "Later",
-          );
-          if (testNow === "Test Now") {
-            await vscode.commands.executeCommand(
-              "vibeCodeGuardian.db.connect",
-              conn.id,
-            );
-          }
-        } catch (error) {
-          vscode.window.showErrorMessage(`Failed to add connection: ${error}`);
-        }
+        // Open the rich WebView editor for adding a new connection.
+        // The editor supports all fields at once (including password with
+        // show/hide toggle), config auto-fill, and live preview.
+        connectionEditorWebview.addConnection();
       },
     ),
   );
@@ -468,6 +360,39 @@ export function registerDbCommands(
         vscode.window.showInformationMessage(
           `📋 Connection string copied to clipboard`,
         );
+      },
+    ),
+  );
+
+  // Duplicate Database Connection
+  context.subscriptions.push(
+    vscode.commands.registerCommand(
+      "vibeCodeGuardian.db.duplicateConnection",
+      async (item?: DbTreeItem | string) => {
+        const connectionId =
+          typeof item === "string" ? item : item?.connectionId;
+        if (!connectionId) {
+          return;
+        }
+
+        const duplicate = await dbManager.duplicateConnection(connectionId);
+        if (duplicate) {
+          vscode.window.showInformationMessage(
+            `📋 Connection duplicated as "${duplicate.name}"`,
+          );
+          // Offer to edit the duplicate right away
+          const editNow = await vscode.window.showInformationMessage(
+            `Connection "${duplicate.name}" created. Edit now?`,
+            "Edit",
+            "Skip",
+          );
+          if (editNow === "Edit") {
+            await vscode.commands.executeCommand(
+              "vibeCodeGuardian.db.editConnection",
+              duplicate.id,
+            );
+          }
+        }
       },
     ),
   );

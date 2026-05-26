@@ -119,7 +119,7 @@ export class MySqlConnector {
                 name: (r['Field'] as string) || '',
                 type: (r['Type'] as string) || '',
                 nullable: r['Null'] === 'YES',
-                defaultValue: r['Default'] != null ? String(r['Default']) : undefined,
+                defaultValue: r['Default'] !== null && r['Default'] !== undefined ? String(r['Default']) : undefined,
                 isPrimaryKey: r['Key'] === 'PRI'
             }));
         } finally {

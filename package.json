@@ -2,7 +2,7 @@
   "name": "vibe-code-guardian",
   "displayName": "Vibe Code Guardian",
   "description": "Game-like checkpoint system for AI-assisted coding - save, load, and rollback your vibe coding sessions",
-  "version": "0.56.0",
+  "version": "0.59.0",
   "publisher": "vibe-coder",
   "license": "MIT",
   "icon": "images/icon.png",
@@ -427,6 +427,12 @@
         "category": "Vibe Guardian DB"
       },
       {
+        "command": "vibeCodeGuardian.db.duplicateConnection",
+        "title": "Duplicate Connection",
+        "icon": "$(files)",
+        "category": "Vibe Guardian DB"
+      },
+      {
         "command": "vibeCodeGuardian.db.importConnections",
         "title": "Import Connections from Config File",
         "icon": "$(go-to-file)",
@@ -607,6 +613,11 @@
           "command": "vibeCodeGuardian.db.copyConnectionString",
           "when": "view == vibeCodeGuardian.dbExplorer && viewItem =~ /^db-/",
           "group": "3_manage@2"
+        },
+        {
+          "command": "vibeCodeGuardian.db.duplicateConnection",
+          "when": "view == vibeCodeGuardian.dbExplorer && viewItem =~ /^db-/",
+          "group": "3_manage@3"
         },
         {
           "command": "vibeCodeGuardian.db.removeConnection",
