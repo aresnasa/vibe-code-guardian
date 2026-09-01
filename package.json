@@ -611,6 +611,6 @@
     "diff": "^8.0.3"
   },
   "dependencies": {
-    "simple-git": "^3.30.0"
+    "simple-git": "^3.36.0"
   }
 }
